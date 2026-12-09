@@ -1,6 +1,6 @@
 import { motion } from 'motion/react';
 import { useEffect, useState, type ReactNode } from 'react';
-import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router';
+import { Link, Outlet, useLocation, useNavigate } from 'react-router';
 import { useSession } from '../../features/auth/session.tsx';
 import { camera } from '../../features/camera/camera.ts';
 import { game } from '../../features/realtime/socket.ts';
@@ -8,14 +8,7 @@ import { useStore } from '../../lib/store.ts';
 import { Avatar } from '../brand/Avatar.tsx';
 import { Logo } from '../brand/Logo.tsx';
 import { Button } from '../ui/Button.tsx';
-import { IconHome, IconPlay, IconSettings, IconTrophy } from '../ui/icons.tsx';
-
-const NAV = [
-  { to: '/home', label: 'Home', icon: IconHome },
-  { to: '/play', label: 'Play', icon: IconPlay },
-  { to: '/leaderboard', label: 'Leaderboard', icon: IconTrophy },
-];
-const MOBILE_NAV = [...NAV, { to: '/settings', label: 'Settings', icon: IconSettings }];
+import { IconSettings } from '../ui/icons.tsx';
 
 /** Fade/slide-in wrapper for page content. */
 export function Page({ children, className = '' }: { children: ReactNode; className?: string }) {
@@ -68,7 +61,7 @@ function RealtimeWatcher() {
     return (
       <div
         role="status"
-        className="fixed inset-x-3 bottom-[calc(5rem+env(safe-area-inset-bottom))] z-50 mx-auto flex max-w-xl flex-wrap items-center justify-between gap-3 rounded-2xl bg-ink-800/95 p-4 shadow-2xl ring-1 ring-white/10 backdrop-blur md:bottom-6"
+        className="fixed inset-x-3 bottom-[calc(1rem+env(safe-area-inset-bottom))] z-50 mx-auto flex max-w-xl flex-wrap items-center justify-between gap-3 rounded-2xl bg-ink-800/95 p-4 shadow-2xl ring-1 ring-white/10 backdrop-blur"
       >
         <p className="text-sm">
           <span className="font-semibold text-fog-50">{live ? 'Your match is live!' : 'You’re still in a room'}</span>{' '}
@@ -93,66 +86,28 @@ export function AppShell() {
   // Coming back from a game screen: make sure the camera light goes off.
   useEffect(() => camera.stop(), []);
   return (
-    <div className="grain min-h-dvh pb-[calc(4.5rem+env(safe-area-inset-bottom))] md:pb-0">
+    <div className="grain min-h-dvh">
       <a href="#main" className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-lg focus:bg-ink-800 focus:px-4 focus:py-2">
         Skip to content
       </a>
       <RealtimeWatcher />
       <header className="sticky top-0 z-40 border-b hairline bg-ink-950/80 backdrop-blur-xl">
         <div className="mx-auto flex h-16 max-w-6xl items-center justify-between px-4 sm:px-6">
-          <Logo to={user ? '/home' : '/'} />
-          <nav className="hidden items-center gap-1 md:flex" aria-label="Main">
-            {NAV.map((n) => (
-              <NavLink
-                key={n.to}
-                to={n.to}
-                className={({ isActive }) =>
-                  `rounded-lg px-3.5 py-2 text-sm font-medium transition ${isActive ? 'bg-white/[0.07] text-fog-50' : 'text-fog-400 hover:text-fog-50'}`
-                }
-              >
-                {n.label}
-              </NavLink>
-            ))}
-          </nav>
-          <div className="flex items-center gap-2">
-            {user ? (
-              <Link to="/settings" className="flex items-center gap-2.5 rounded-full py-1 pl-1 pr-3 transition hover:bg-white/[0.05]" aria-label="Settings">
-                <Avatar avatar={user.avatar} size={32} />
-                <span className="hidden max-w-[10rem] truncate text-sm font-medium sm:block">{user.username}</span>
-              </Link>
-            ) : (
-              <Link to="/login">
-                <Button variant="secondary" size="sm">
-                  Sign in
-                </Button>
-              </Link>
-            )}
-          </div>
+          <Logo to="/" />
+          {user ? (
+            <Link to="/settings" className="flex items-center gap-2.5 rounded-full py-1 pl-1 pr-3 transition hover:bg-white/[0.05]" aria-label={`Settings for ${user.username}`}>
+              <Avatar avatar={user.avatar} size={32} />
+              <span className="max-w-[10rem] truncate text-sm font-medium">{user.username}</span>
+            </Link>
+          ) : (
+            <Link to="/settings" className="grid size-10 place-items-center rounded-full text-fog-400 transition hover:bg-white/[0.05] hover:text-fog-50" aria-label="Settings">
+              <IconSettings size={20} />
+            </Link>
+          )}
         </div>
       </header>
 
       <Outlet />
-
-      {/* Mobile tab bar */}
-      <nav
-        aria-label="Main"
-        className="fixed inset-x-0 bottom-0 z-40 border-t hairline bg-ink-950/90 pb-[env(safe-area-inset-bottom)] backdrop-blur-xl md:hidden"
-      >
-        <div className="grid grid-cols-4">
-          {MOBILE_NAV.map((n) => (
-            <NavLink
-              key={n.to}
-              to={n.to}
-              className={({ isActive }) =>
-                `flex h-16 flex-col items-center justify-center gap-1 text-[0.68rem] font-medium uppercase tracking-wider ${isActive ? 'text-blood-500' : 'text-fog-500'}`
-              }
-            >
-              <n.icon size={22} />
-              {n.label}
-            </NavLink>
-          ))}
-        </div>
-      </nav>
     </div>
   );
 }

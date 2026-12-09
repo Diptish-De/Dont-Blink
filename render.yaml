@@ -1,0 +1,15 @@
+# Render Blueprint: the whole app as one web service. No database is needed:
+# players, rooms and matchmaking live in the server's memory.
+# In Render: New → Blueprint → choose this repository. See README → Deploy.
+services:
+  - type: web
+    name: dont-blink
+    runtime: docker
+    plan: free
+    # Put the server near your players (a staring contest is latency-sensitive).
+    # Options: singapore, frankfurt, oregon, ohio, virginia.
+    region: singapore
+    healthCheckPath: /api/health
+    # The public address is picked up automatically from RENDER_EXTERNAL_URL.
+    # Set APP_ORIGIN only if you add a custom domain. Add ICE_SERVERS (a TURN
+    # relay) in the dashboard later for reliable video on mobile networks.

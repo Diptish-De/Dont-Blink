@@ -30,28 +30,26 @@ Over the WebSocket:
   - `player:ready`, matchmaking and room commands.
 - **WebRTC signalling** (`rtc:signal`): SDP and ICE candidates, which contain network addresses. These are relayed to the opponent only and never stored.
 
-Over REST: auth requests, name, avatar and leaderboard-visibility changes, and reads of your own stats and the leaderboard.
+Over REST: the player’s name and avatar (`PUT /api/player`), and reads of the current player and the client config.
 
-## Stored in the database
+## Kept on the server
 
-| Data | Table | Notes |
-| --- | --- | --- |
-| Username, avatar (hue and style index; no images), leaderboard opt-out, guest flag, created and last-seen times | `users` | |
-| Email and password hash | `users` | Accounts only. scrypt with a per-user salt |
-| Session token **hash** and expiry | `sessions` | The raw token exists only in the HttpOnly cookie |
-| Aggregate stats | `player_stats` | |
-| Matches: kind, end reason, winner, duration and times | `matches` | |
-| Per-player outcome, blink time (ms into the match), stare length and blink confidence | `match_participants` | |
-| Room codes and lifetimes | `rooms` | |
+There is no database. The server process keeps, in memory only:
 
-Not stored: camera data, IP addresses (in the database), tracking telemetry, chat (there is none) and analytics.
+| Data | Lifetime |
+| --- | --- |
+| Player: random id, name, avatar (hue and style index; no images), the random cookie token, last-seen time | Until 12 hours without activity (if not connected, seated or queued), or a server restart |
+| Room: code, kind, seats, phase, the last match result (blink time in ms, stare length, outcome) | Until the room closes |
+| Matchmaking queue entry | Until matched or cancelled |
+
+Nothing is written to disk. Not kept at all: camera data, tracking telemetry, chat (there is none) and analytics.
 
 ## Elsewhere
 
 - **Server logs:** Fastify request logs (method, URL, status, remote address) go to stdout at `info` level in production. Retention is up to the operator’s hosting setup.
-- **Browser local storage:** sound settings, camera choice, video-sharing preference and the practice best time. This data never leaves the device.
+- **Browser local storage:** the last name used (to prefill the name box), sound settings, camera choice, video-sharing preference and the practice best time. Only the name is ever sent, and only when the player presses Play or Save.
 - **Cookies:**
-  - `so_sid` (session) is HttpOnly, SameSite=Lax, and Secure in production.
+  - `so_pid` (player) is HttpOnly, SameSite=Lax, Secure in production, and expires after 7 days. It holds a random token and nothing else.
   - There are no third-party or tracking cookies.
 
 ## Player controls
@@ -59,9 +57,8 @@ Not stored: camera data, IP addresses (in the database), tracking telemetry, cha
 | Control | Where | Effect |
 | --- | --- | --- |
 | Show my video to opponents | Camera panel, Settings | No video is sent. Opponents see the avatar plus live status |
-| Appear on the leaderboard | Settings | Excludes the player from both boards |
-| Delete account | Settings | Deletes the `users` row. This cascades to sessions, stats and match participations; matches the player won keep `winner_id = null`, and opponents see “Deleted player” |
-| Log out | Settings | Destroys the session server-side and clears the cookie |
+| Change name or look | Settings | Updates the in-memory player |
+| Clear site data | Browser settings | Drops the cookie and local preferences; the server forgets the orphaned player within 12 hours |
 
 ## Fair-play disclosure
 

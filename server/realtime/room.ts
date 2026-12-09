@@ -22,21 +22,18 @@ import {
   type TrackingState,
 } from '#shared/game.ts';
 import type { ErrorCode, RoomEventKind, RoomLeftReason, RtcSignal, ServerMessage } from '#shared/protocol.ts';
-import type { MatchEndInput } from '../services/results.ts';
+import { buildMatchResult, type MatchEndInput } from './results.ts';
 
 export interface PlayerProfile {
   userId: string;
   username: string;
   avatar: Avatar;
-  isGuest: boolean;
 }
 
 export interface RoomDeps {
   send(userId: string, msg: ServerMessage): void;
   /** Server-measured round-trip time to the user's socket, in ms. */
   rttOf(userId: string): number;
-  /** Persists the result. Must resolve (fall back to an unsaved result on failure). */
-  finishMatch(input: MatchEndInput): Promise<MatchResult>;
   onSeatRemoved(room: Room, userId: string): void;
   onClosed(room: Room): void;
   log?: (msg: string, data?: Record<string, unknown>) => void;
@@ -539,14 +536,11 @@ export class Room {
 
     const input: MatchEndInput = {
       matchId: match.id,
-      roomId: this.id,
       roomCode: this.code,
-      roomCreatedBy: this.createdBy,
       kind: this.kind,
       endReason: d.endReason,
       winnerId: d.winnerId,
       loserId: d.loserId,
-      startedAt,
       endedAt,
       durationMs: Math.max(0, Math.min(d.durationMs, GAME.MAX_MATCH_MS)),
       players: [...this.seats.values()].map((s) => {
@@ -556,42 +550,27 @@ export class Room {
           username: s.username,
           avatar: s.avatar,
           blinkAtMs: b && b.kind !== 'tracking-lost' ? b.estimatedAt - startedAt : null,
-          blinkConfidence: b ? b.confidence : null,
         };
       }),
     };
     this.deps.log?.('match end', { room: this.code, reason: d.endReason, winner: d.winnerId, ms: input.durationMs });
 
+    const result: MatchResult = buildMatchResult(input);
     this.phase = 'result';
     this.deadline = null;
-    this.lastResult = null;
+    this.lastResult = result;
     for (const s of this.seats.values()) {
       s.ready = false;
       s.rematch = null;
     }
-    this.broadcastState();
-
-    const recipients = input.players.map((p) => p.userId);
-    void this.deps
-      .finishMatch(input)
-      .catch((err: unknown) => {
-        this.deps.log?.('finishMatch rejected', { error: String(err) });
-        return null;
-      })
-      .then((result) => {
-        if (!result) return;
-        // Deliver to both participants even if one has since left the room.
-        for (const id of recipients) this.deps.send(id, { type: 'match:end', result });
-        if (this.closed || this.match?.id !== match.id) return;
-        this.lastResult = result;
-        if (this.kind === 'quick') {
-          this.deadline = Date.now() + GAME.REMATCH_WINDOW_MS;
-          this.timer('phase', GAME.REMATCH_WINDOW_MS, () => {
-            if (this.phase === 'result') this.close('rematch-expired');
-          });
-        }
-        this.broadcastState();
+    for (const p of input.players) this.deps.send(p.userId, { type: 'match:end', result });
+    if (this.kind === 'quick') {
+      this.deadline = Date.now() + GAME.REMATCH_WINDOW_MS;
+      this.timer('phase', GAME.REMATCH_WINDOW_MS, () => {
+        if (this.phase === 'result') this.close('rematch-expired');
       });
+    }
+    this.broadcastState();
   }
 
   // ─── Helpers ────────────────────────────────────────────────────────────────
@@ -662,7 +641,6 @@ function publicSeat(s: Seat): PlayerPublic {
     userId: s.userId,
     username: s.username,
     avatar: s.avatar,
-    isGuest: s.isGuest,
     connected: s.connected,
     camera: s.camera,
     shareVideo: s.shareVideo,

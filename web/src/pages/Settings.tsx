@@ -1,16 +1,16 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { Link, useNavigate } from 'react-router';
-import { AVATAR_STYLES, USERNAME_RE } from '#shared/game.ts';
+import { Link } from 'react-router';
+import { AVATAR_STYLES, PLAYER_NAME_MAX, type Avatar as AvatarLook } from '#shared/game.ts';
 import { Avatar } from '../components/brand/Avatar.tsx';
 import { Page } from '../components/layout/AppShell.tsx';
-import { Button, ButtonLink } from '../components/ui/Button.tsx';
-import { IconCamera, IconCameraOff, IconLogout, IconRefresh } from '../components/ui/icons.tsx';
-import { Dialog, Field, Toggle } from '../components/ui/primitives.tsx';
+import { Button } from '../components/ui/Button.tsx';
+import { IconCamera, IconCameraOff, IconRefresh } from '../components/ui/icons.tsx';
+import { Field, Toggle } from '../components/ui/primitives.tsx';
 import { useToast } from '../components/ui/Toast.tsx';
-import { useSession } from '../features/auth/session.tsx';
+import { checkName, useSession } from '../features/auth/session.tsx';
 import { camera, cameraSupport } from '../features/camera/camera.ts';
 import { LocalVideo } from '../features/camera/CameraPanel.tsx';
-import { api, ApiError } from '../lib/api.ts';
+import { ApiError } from '../lib/api.ts';
 import { prefs } from '../lib/prefs.ts';
 import { useStore } from '../lib/store.ts';
 
@@ -23,32 +23,38 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
-const randomAvatar = () => ({ hue: Math.floor(Math.random() * 360), style: Math.floor(Math.random() * AVATAR_STYLES) });
+const randomAvatar = (): AvatarLook => ({ hue: Math.floor(Math.random() * 360), style: Math.floor(Math.random() * AVATAR_STYLES) });
 
-function ProfileSection() {
-  const { user, setUser } = useSession();
+function PlayerSection() {
+  const { user, setPlayer } = useSession();
   const toast = useToast();
-  const [username, setUsername] = useState(user?.username ?? '');
-  const [avatar, setAvatar] = useState(user?.avatar ?? { hue: 0, style: 0 });
+  const [name, setName] = useState(() => user?.username ?? prefs.get().playerName);
+  const [avatar, setAvatar] = useState<AvatarLook>(() => user?.avatar ?? randomAvatar());
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
-  if (!user) return null;
 
-  const dirty = username.trim() !== user.username || avatar.hue !== user.avatar.hue || avatar.style !== user.avatar.style;
+  // The session can arrive after first paint.
+  useEffect(() => {
+    if (!user) return;
+    setName((n) => n || user.username);
+    setAvatar(user.avatar);
+  }, [user?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const dirty = !user || name.trim() !== user.username || avatar.hue !== user.avatar.hue || avatar.style !== user.avatar.style;
   const save = async () => {
-    const name = username.trim();
-    if (!USERNAME_RE.test(name)) {
-      setError('Use 3–20 letters, numbers or underscores.');
+    const checked = checkName(name);
+    if (checked.error) {
+      setError(checked.error);
       return;
     }
     setSaving(true);
     setError(null);
     try {
-      const { user: u } = await api.updateMe({ username: name !== user.username ? name : undefined, avatar });
-      setUser(u);
+      const u = await setPlayer(checked.name, avatar);
+      setName(u.username);
       toast({ title: 'Saved', tone: 'success', durationMs: 2000 });
     } catch (e) {
-      if (e instanceof ApiError && e.field === 'username') setError(e.message);
+      if (e instanceof ApiError && e.field === 'name') setError(e.message);
       else toast({ title: e instanceof ApiError ? e.message : 'Couldn’t save.', tone: 'error' });
     } finally {
       setSaving(false);
@@ -56,7 +62,7 @@ function ProfileSection() {
   };
 
   return (
-    <Section title="Profile">
+    <Section title="Player">
       <div className="flex flex-col items-center gap-6 sm:flex-row sm:items-start">
         <div className="flex flex-col items-center gap-2">
           <Avatar avatar={avatar} size={88} ring />
@@ -64,22 +70,30 @@ function ProfileSection() {
             <IconRefresh size={14} /> New look
           </button>
         </div>
-        <div className="w-full flex-1 space-y-4">
+        <form
+          className="w-full flex-1 space-y-4"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void save();
+          }}
+        >
           <Field
             label="Name"
-            value={username}
+            value={name}
             onChange={(e) => {
-              setUsername(e.target.value);
+              setName(e.target.value);
               setError(null);
             }}
-            maxLength={20}
-            autoComplete="username"
+            maxLength={PLAYER_NAME_MAX}
+            autoComplete="nickname"
+            placeholder="Your name"
+            hint="Opponents see this. It doesn’t need to be unique."
             error={error}
           />
-          <Button onClick={save} disabled={!dirty} loading={saving}>
+          <Button type="submit" disabled={!dirty} loading={saving}>
             Save
           </Button>
-        </div>
+        </form>
       </div>
     </Section>
   );
@@ -146,20 +160,7 @@ function CameraSection() {
 }
 
 function PreferencesSection() {
-  const { user, setUser } = useSession();
-  const toast = useToast();
   const p = useStore(prefs);
-  if (!user) return null;
-
-  const setLeaderboard = async (showOnLeaderboard: boolean) => {
-    try {
-      const { user: u } = await api.updateMe({ showOnLeaderboard });
-      setUser(u);
-    } catch (e) {
-      toast({ title: e instanceof ApiError ? e.message : 'Couldn’t save.', tone: 'error' });
-    }
-  };
-
   return (
     <Section title="Preferences">
       <div className="space-y-5">
@@ -169,82 +170,15 @@ function PreferencesSection() {
           label="Show my video to opponents"
           description="Sent directly to them, encrypted. When off, they see your avatar."
         />
-        <Toggle checked={user.showOnLeaderboard} onChange={(v) => void setLeaderboard(v)} label="Appear on the leaderboard" />
         <Toggle checked={p.soundOn} onChange={(v) => prefs.patch({ soundOn: v })} label="Sound effects" />
       </div>
       <p className="mt-5 text-sm text-fog-500">
         See{' '}
         <Link to="/privacy" className="text-fog-300 underline-offset-4 hover:underline">
-          what we send and store
+          what is sent and kept
         </Link>
         .
       </p>
-    </Section>
-  );
-}
-
-function AccountSection() {
-  const { user, logout } = useSession();
-  const toast = useToast();
-  const navigate = useNavigate();
-  const [confirmDelete, setConfirmDelete] = useState(false);
-  const [deleting, setDeleting] = useState(false);
-  if (!user) return null;
-
-  const doLogout = async () => {
-    camera.stop();
-    await logout();
-    navigate('/');
-  };
-
-  const doDelete = async () => {
-    setDeleting(true);
-    try {
-      await api.deleteMe();
-      camera.stop();
-      await logout();
-      toast({ title: 'Your account was deleted', tone: 'info' });
-      navigate('/');
-    } catch (e) {
-      toast({ title: e instanceof ApiError ? e.message : 'Couldn’t delete your account.', tone: 'error' });
-      setDeleting(false);
-    }
-  };
-
-  return (
-    <Section title="Account">
-      {user.isGuest ? (
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <p className="text-sm text-fog-400">You’re a guest. Your stats live in this browser only, and logging out loses them.</p>
-          <ButtonLink to="/signup" size="sm" className="shrink-0">
-            Create account
-          </ButtonLink>
-        </div>
-      ) : (
-        <p className="text-sm text-fog-400">
-          Signed in as <span className="font-medium text-fog-50">{user.email ?? user.username}</span>
-        </p>
-      )}
-      <div className="mt-5 flex flex-wrap gap-3">
-        <Button variant="secondary" size="sm" onClick={doLogout} icon={<IconLogout size={16} />}>
-          Log out
-        </Button>
-        <Button variant="ghost" size="sm" className="text-blood-400 hover:text-blood-300" onClick={() => setConfirmDelete(true)}>
-          Delete account
-        </Button>
-      </div>
-
-      <Dialog open={confirmDelete} onClose={() => setConfirmDelete(false)} title="Delete account?">
-        <p className="text-fog-400">This permanently deletes your profile, stats and match history. Opponents will see “Deleted player” in their history. This can’t be undone.</p>
-        <div className="mt-6 flex justify-end gap-3">
-          <Button variant="ghost" onClick={() => setConfirmDelete(false)}>
-            Cancel
-          </Button>
-          <Button variant="danger" onClick={doDelete} loading={deleting}>
-            Delete
-          </Button>
-        </div>
-      </Dialog>
     </Section>
   );
 }
@@ -254,10 +188,9 @@ export default function Settings() {
     <Page className="mx-auto max-w-2xl px-4 py-8 sm:px-6 sm:py-12">
       <h1 className="font-display text-6xl">Settings</h1>
       <div className="mt-8 space-y-4">
-        <ProfileSection />
+        <PlayerSection />
         <PreferencesSection />
         <CameraSection />
-        <AccountSection />
       </div>
     </Page>
   );

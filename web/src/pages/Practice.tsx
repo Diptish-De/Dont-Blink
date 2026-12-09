@@ -138,7 +138,7 @@ export default function Practice() {
   return (
     <div className="mx-auto flex min-h-dvh max-w-6xl flex-col px-4 pb-10 sm:px-6">
       <header className="flex h-16 items-center justify-between">
-        <button onClick={() => navigate('/home')} className="inline-flex items-center gap-2 rounded-lg px-2 py-2 text-sm font-medium text-fog-400 hover:text-fog-50">
+        <button onClick={() => navigate('/')} className="inline-flex items-center gap-2 rounded-lg px-2 py-2 text-sm font-medium text-fog-400 hover:text-fog-50">
           <IconArrowLeft size={18} /> Back
         </button>
         <Logo to={null} className="!text-xl" />

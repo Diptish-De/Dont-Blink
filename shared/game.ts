@@ -66,21 +66,17 @@ export interface Avatar {
 
 export const AVATAR_STYLES = 6;
 
+/** A player's identity for this visit: a typed name and a generated avatar. Held in server memory only. */
 export interface SessionUser {
   id: string;
   username: string;
-  isGuest: boolean;
-  email: string | null;
   avatar: Avatar;
-  showOnLeaderboard: boolean;
-  createdAt: string;
 }
 
 export interface PlayerPublic {
   userId: string;
   username: string;
   avatar: Avatar;
-  isGuest: boolean;
   connected: boolean;
   camera: CameraStatus;
   /** Whether this player sends their camera video to the opponent (peer-to-peer). */
@@ -107,7 +103,6 @@ export interface MatchPlayerResult {
   username: string;
   avatar: Avatar;
   outcome: Outcome;
-  personalBest: boolean;
   /** Server-estimated blink time relative to match start, if this player blinked. */
   blinkAtMs: number | null;
 }
@@ -122,8 +117,6 @@ export interface MatchResult {
   durationMs: number;
   endedAt: number;
   players: MatchPlayerResult[];
-  /** False if the result could not be saved (stats unchanged). */
-  persisted: boolean;
 }
 
 export interface RoomSnapshot {
@@ -140,7 +133,20 @@ export interface RoomSnapshot {
   serverTime: number;
 }
 
-export const USERNAME_RE = /^[A-Za-z0-9_]{3,20}$/;
+/** Display names: 2–16 letters (any language), digits, spaces and _ - . ' (not unique). */
+export const PLAYER_NAME_MAX = 16;
+const PLAYER_NAME_RE = /^[\p{L}\p{M}\p{N} _.'-]{2,16}$/u;
+
+/** Trims and collapses whitespace, so "  Sam   K " becomes "Sam K". */
+export function normalizePlayerName(raw: string): string {
+  return raw.normalize('NFC').replace(/\s+/g, ' ').trim();
+}
+
+/** Valid names have at least one letter or digit, so "--" or "''" don't count. */
+export function isValidPlayerName(name: string): boolean {
+  return PLAYER_NAME_RE.test(name) && /[\p{L}\p{N}]/u.test(name);
+}
+
 export const ROOM_CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 export const ROOM_CODE_LENGTH = 6;
 export const ROOM_CODE_RE = new RegExp(`^[${ROOM_CODE_ALPHABET}]{${ROOM_CODE_LENGTH}}$`);

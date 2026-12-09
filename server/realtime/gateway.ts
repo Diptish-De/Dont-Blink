@@ -11,8 +11,6 @@ import {
   type ErrorCode,
   type ServerMessage,
 } from '#shared/protocol.ts';
-import type { MatchResult } from '#shared/game.ts';
-import type { MatchEndInput } from '../services/results.ts';
 import { Matchmaker } from './matchmaker.ts';
 import type { PlayerProfile, Room } from './room.ts';
 import { RoomManager } from './rooms.ts';
@@ -31,10 +29,8 @@ interface Conn {
 }
 
 export interface RealtimeDeps {
+  /** The player's current name and avatar, or null if the server has forgotten them. */
   loadProfile(userId: string): Promise<PlayerProfile | null>;
-  finishMatch(input: MatchEndInput): Promise<MatchResult>;
-  onRoomCreated?: (room: Room) => void;
-  onRoomClosed?: (room: Room) => void;
   log: (msg: string, data?: Record<string, unknown>) => void;
 }
 
@@ -59,9 +55,6 @@ export class Realtime {
     this.rooms = new RoomManager({
       send: (userId, msg) => this.send(userId, msg),
       rttOf: (userId) => this.rttOf(userId),
-      finishMatch: deps.finishMatch,
-      onRoomCreated: deps.onRoomCreated,
-      onRoomClosed: deps.onRoomClosed,
       log: deps.log,
     });
     this.matchmaker = new Matchmaker({
@@ -89,11 +82,6 @@ export class Realtime {
     return this.conns.get(userId)?.rtt ?? DEFAULT_RTT_MS;
   }
 
-  /** Disconnects all sockets of a user (logout, account deletion). */
-  disconnectUser(userId: string): void {
-    this.conns.get(userId)?.ws.close(4401, 'signed out');
-  }
-
   shutdown(): void {
     clearInterval(this.pinger);
     this.matchmaker.stop();
@@ -113,7 +101,7 @@ export class Realtime {
         preValidation: async (req, reply) => {
           const user = await authenticate(req.headers.cookie, req.headers.origin, req.headers.host);
           if (!user) {
-            await reply.code(401).send({ error: { code: 'unauthorized', message: 'Sign in or play as a guest first.' } });
+            await reply.code(401).send({ error: { code: 'unauthorized', message: 'Enter a name to play.' } });
             return;
           }
           (req as unknown as { stareUser: SessionUser }).stareUser = user;
@@ -211,7 +199,7 @@ export class Realtime {
       case 'matchmaking:join': {
         if (this.rooms.roomOf(userId)) return this.error(conn, 'already-in-room', 'Leave your current room first.', msg.type);
         const profile = await this.deps.loadProfile(userId);
-        if (!profile) return this.error(conn, 'unauthorized', 'Your account no longer exists.', msg.type);
+        if (!profile) return this.error(conn, 'unauthorized', 'Please enter your name again.', msg.type);
         if (this.rooms.roomOf(userId)) return; // joined a room while loading
         this.matchmaker.join(profile);
         return;
@@ -224,7 +212,7 @@ export class Realtime {
         if (this.rooms.roomOf(userId)) return this.error(conn, 'already-in-room', 'Leave your current room first.', msg.type);
         this.matchmaker.leave(userId);
         const profile = await this.deps.loadProfile(userId);
-        if (!profile) return this.error(conn, 'unauthorized', 'Your account no longer exists.', msg.type);
+        if (!profile) return this.error(conn, 'unauthorized', 'Please enter your name again.', msg.type);
         if (this.rooms.roomOf(userId)) return;
         this.rooms.createPrivate(profile);
         return;
@@ -234,7 +222,7 @@ export class Realtime {
         if (!ROOM_CODE_RE.test(code)) return this.error(conn, 'room-not-found', 'That room code is not valid.', msg.type);
         this.matchmaker.leave(userId);
         const profile = await this.deps.loadProfile(userId);
-        if (!profile) return this.error(conn, 'unauthorized', 'Your account no longer exists.', msg.type);
+        if (!profile) return this.error(conn, 'unauthorized', 'Please enter your name again.', msg.type);
         const result = this.rooms.join(code, profile);
         if (!result.ok) return this.error(conn, result.code, result.message, msg.type);
         return;

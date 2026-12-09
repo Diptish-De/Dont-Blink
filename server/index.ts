@@ -2,8 +2,8 @@ import { buildApp } from './app.ts';
 import { loadConfig } from './config.ts';
 
 // Load .env here rather than with node's --env-file flag: in --watch mode that
-// flag makes node watch the whole project folder, so database writes under
-// .data/ would restart the server in a loop. Config is read below, after this.
+// flag makes node watch the whole project folder, so unrelated writes (a web
+// build, for example) would restart the server. Config is read below, after this.
 try {
   process.loadEnvFile('.env');
 } catch (err) {
@@ -11,12 +11,12 @@ try {
 }
 
 const config = loadConfig();
-const { app, database, close } = await buildApp(config);
+const { app, close } = await buildApp(config);
 
 try {
   await app.listen({ port: config.port, host: config.host });
   console.log(
-    `[stare-off] server on http://${config.host}:${config.port} · db: ${database.kind}` +
+    `[stare-off] server on http://${config.host}:${config.port}` +
       (config.isProd ? '' : ` · web app: ${config.appOrigin}`),
   );
 } catch (err) {

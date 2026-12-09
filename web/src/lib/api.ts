@@ -1,5 +1,5 @@
-// Typed REST client. Cookies carry the session; JSON in, JSON out.
-import type { ClientConfig, LeaderboardBoard, LeaderboardResponse, MeResponse } from '#shared/api.ts';
+// Typed REST client. A cookie identifies the player for this visit; JSON in, JSON out.
+import type { ClientConfig, SessionResponse } from '#shared/api.ts';
 import type { Avatar, SessionUser } from '#shared/game.ts';
 
 export class ApiError extends Error {
@@ -43,18 +43,7 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
 
 export const api = {
   config: () => request<ClientConfig>('GET', '/api/config'),
-  session: () => request<{ user: SessionUser | null }>('GET', '/api/session'),
-  guest: () => request<{ user: SessionUser }>('POST', '/api/auth/guest', {}),
-  signup: (body: { username: string; email: string; password: string }) =>
-    request<{ user: SessionUser }>('POST', '/api/auth/signup', body),
-  login: (body: { email: string; password: string }) => request<{ user: SessionUser }>('POST', '/api/auth/login', body),
-  logout: () => request<{ ok: true }>('POST', '/api/auth/logout', {}),
-
-  me: () => request<MeResponse>('GET', '/api/me'),
-  updateMe: (body: { username?: string; avatar?: Avatar; showOnLeaderboard?: boolean }) =>
-    request<{ user: SessionUser }>('PATCH', '/api/me', body),
-  deleteMe: () => request<{ ok: true }>('DELETE', '/api/me'),
-
-  leaderboard: (board: LeaderboardBoard, limit = 50) =>
-    request<LeaderboardResponse>('GET', `/api/leaderboard?board=${board}&limit=${limit}`),
+  session: () => request<SessionResponse>('GET', '/api/session'),
+  /** Sets this browser's name (and optionally avatar); the first call creates the player. */
+  setPlayer: (body: { name: string; avatar?: Avatar }) => request<{ user: SessionUser }>('PUT', '/api/player', body),
 };

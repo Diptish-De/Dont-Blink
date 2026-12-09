@@ -68,7 +68,7 @@ export default function QuickMatch() {
     game.clearFound();
     engine.stop();
     camera.stop();
-    navigate('/home');
+    navigate('/');
   };
 
   return (

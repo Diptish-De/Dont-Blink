@@ -2,6 +2,8 @@
 import { Store } from './store.ts';
 
 export interface Prefs {
+  /** The last name this browser played under, offered again next time. */
+  playerName: string;
   soundOn: boolean;
   volume: number; // 0–1
   /** Send my camera video to my opponent (peer-to-peer). */
@@ -13,6 +15,7 @@ export interface Prefs {
 
 const KEY = 'stareoff:prefs';
 const DEFAULTS: Prefs = {
+  playerName: '',
   soundOn: true,
   volume: 0.6,
   shareVideo: true,

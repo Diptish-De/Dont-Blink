@@ -1,27 +1,21 @@
-// Builds the Fastify application: database, sessions, REST API, WebSocket
-// gateway and (in production) the static web app.
+// Builds the Fastify application: players (in memory), REST API, WebSocket
+// gateway and (in production) the static web app. Nothing is stored on disk.
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import Fastify, { type FastifyInstance } from 'fastify';
 import cookie from '@fastify/cookie';
 import websocket from '@fastify/websocket';
 import fastifyStatic from '@fastify/static';
-import type { MatchResult } from '#shared/game.ts';
 import type { Config } from './config.ts';
-import { openDatabase, type Database } from './db/client.ts';
-import { parseCookies, SESSION_COOKIE, SessionStore } from './auth/sessions.ts';
-import { registerAuthRoutes } from './auth/routes.ts';
 import { registerApiRoutes } from './http/routes.ts';
 import { csrfGuard, makeOriginCheck } from './http/security.ts';
-import type { AppContext } from './http/context.ts';
+import { parseCookies, PLAYER_COOKIE, PlayerRegistry } from './players.ts';
 import { Realtime } from './realtime/gateway.ts';
-import { computeMatchResult, markRoomClosed, markRoomCreated, persistMatchResult, type MatchEndInput } from './services/results.ts';
-import { getUserById, toSessionUser, touchLastSeen } from './services/users.ts';
 
 export interface App {
   app: FastifyInstance;
   realtime: Realtime;
-  database: Database;
+  players: PlayerRegistry;
   close: () => Promise<void>;
 }
 
@@ -40,9 +34,7 @@ const CSP = [
 ].join('; ');
 
 export async function buildApp(config: Config, opts: { logger?: boolean } = {}): Promise<App> {
-  const database = await openDatabase({ databaseUrl: config.databaseUrl, pgliteDir: config.pgliteDir });
-  const { db } = database;
-  const sessions = new SessionStore(db, config.isProd);
+  const players = new PlayerRegistry();
   const isAllowedOrigin = makeOriginCheck(config.appOrigin);
 
   const app = Fastify({
@@ -52,37 +44,13 @@ export async function buildApp(config: Config, opts: { logger?: boolean } = {}):
   });
   const log = (msg: string, data?: Record<string, unknown>) => app.log.info(data ?? {}, msg);
 
-  const finishMatch = async (input: MatchEndInput): Promise<MatchResult> => {
-    try {
-      return await persistMatchResult(db, input);
-    } catch (err) {
-      app.log.error({ err, matchId: input.matchId }, 'failed to persist match result');
-      return computeMatchResult(input, new Map(), false).result;
-    }
-  };
-
   const realtime = new Realtime({
     loadProfile: async (userId) => {
-      const u = await getUserById(db, userId);
-      if (!u) return null;
-      void touchLastSeen(db, userId).catch(() => {});
-      return {
-        userId: u.id,
-        username: u.username,
-        avatar: { hue: u.avatarHue, style: u.avatarStyle },
-        isGuest: u.isGuest,
-      };
+      const p = players.get(userId);
+      return p ? { userId: p.id, username: p.username, avatar: p.avatar } : null;
     },
-    finishMatch,
-    onRoomCreated: (room) =>
-      void markRoomCreated(db, { id: room.id, code: room.code, kind: room.kind, createdBy: room.createdBy }).catch((err) =>
-        app.log.warn({ err }, 'room insert failed'),
-      ),
-    onRoomClosed: (room) => void markRoomClosed(db, room.id).catch((err) => app.log.warn({ err }, 'room close failed')),
     log,
   });
-
-  const ctx: AppContext = { config, db, sessions, realtime, isAllowedOrigin };
 
   await app.register(cookie);
   await app.register(websocket, { options: { maxPayload: 64 * 1024 } });
@@ -97,13 +65,11 @@ export async function buildApp(config: Config, opts: { logger?: boolean } = {}):
     return payload;
   });
 
-  registerAuthRoutes(app, ctx);
-  registerApiRoutes(app, ctx);
+  registerApiRoutes(app, { config, players });
 
   realtime.register(app, async (cookieHeader, origin, host) => {
     if (!isAllowedOrigin(origin, host)) return null;
-    const user = await sessions.resolve(parseCookies(cookieHeader)[SESSION_COOKIE]);
-    return user ? toSessionUser(user) : null;
+    return players.fromToken(parseCookies(cookieHeader)[PLAYER_COOKIE]);
   });
 
   // Production: serve the built single-page app with an index.html fallback.
@@ -126,18 +92,20 @@ export async function buildApp(config: Config, opts: { logger?: boolean } = {}):
     });
   }
 
-  const purge = setInterval(() => void sessions.purgeExpired().catch(() => {}), 6 * 60 * 60_000);
-  purge.unref();
+  // Forget long-idle players so memory stays flat on a long-running server.
+  const sweep = setInterval(() => {
+    players.sweep((id) => realtime.isOnline(id) || !!realtime.rooms.roomOf(id) || realtime.matchmaker.isQueued(id));
+  }, 10 * 60_000);
+  sweep.unref();
 
   return {
     app,
     realtime,
-    database,
+    players,
     close: async () => {
-      clearInterval(purge);
+      clearInterval(sweep);
       realtime.shutdown();
       await app.close();
-      await database.close();
     },
   };
 }

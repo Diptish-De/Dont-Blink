@@ -3,10 +3,7 @@ import { randomInt } from 'node:crypto';
 import { ROOM_CODE_ALPHABET, ROOM_CODE_LENGTH, type RoomKind } from '#shared/game.ts';
 import { Room, type ActionResult, type PlayerProfile, type RoomDeps } from './room.ts';
 
-export type RoomManagerDeps = Omit<RoomDeps, 'onSeatRemoved' | 'onClosed'> & {
-  onRoomCreated?: (room: Room) => void;
-  onRoomClosed?: (room: Room) => void;
-};
+export type RoomManagerDeps = Omit<RoomDeps, 'onSeatRemoved' | 'onClosed'>;
 
 export class RoomManager {
   private readonly rooms = new Map<string, Room>();
@@ -88,11 +85,9 @@ export class RoomManager {
       onClosed: (r) => {
         this.rooms.delete(r.code);
         for (const [userId, seated] of this.byUser) if (seated === r) this.byUser.delete(userId);
-        this.deps.onRoomClosed?.(r);
       },
     });
     this.rooms.set(code, room);
-    this.deps.onRoomCreated?.(room);
     return room;
   }
 

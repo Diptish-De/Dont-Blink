@@ -1,10 +1,10 @@
-// End-to-end: real HTTP server, real WebSockets, real (in-memory) Postgres.
-// Two clients play a full private-room match and a quick match.
+// End-to-end: real HTTP server, real WebSockets. Players join with just a name;
+// two clients play a full private-room match and a quick match.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import WebSocket from 'ws';
 import { GAME, type RoomSnapshot } from '#shared/game.ts';
 import type { ClientMessage, ServerMessage } from '#shared/protocol.ts';
-import type { LeaderboardResponse, MeResponse } from '#shared/api.ts';
+import type { SessionResponse } from '#shared/api.ts';
 import { buildApp, type App } from '../server/app.ts';
 import { loadConfig } from '../server/config.ts';
 
@@ -12,7 +12,7 @@ let app: App;
 let base: string;
 
 beforeAll(async () => {
-  const config = loadConfig({ NODE_ENV: 'test' }, { pgliteDir: null, databaseUrl: null, appOrigin: 'http://localhost:5173' });
+  const config = loadConfig({ NODE_ENV: 'test' }, { appOrigin: 'http://localhost:5173' });
   app = await buildApp(config, { logger: false });
   await app.app.listen({ port: 0, host: '127.0.0.1' });
   const addr = app.app.server.address();
@@ -32,8 +32,12 @@ class Client {
   userId = '';
   welcome: Extract<ServerMessage, { type: 'welcome' }> | null = null;
 
-  async guest() {
-    const res = await fetch(`http://${base}/api/auth/guest`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
+  async join(name = 'Player') {
+    const res = await fetch(`http://${base}/api/player`, {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ name }),
+    });
     expect(res.status).toBe(200);
     this.cookie = (res.headers.get('set-cookie') ?? '').split(';')[0]!;
     const body = (await res.json()) as { user: { id: string } };
@@ -91,11 +95,6 @@ class Client {
     return this.next('room:state', (m) => pred(m.room)).then((m) => m.room);
   }
 
-  async api<T>(path: string): Promise<T> {
-    const res = await fetch(`http://${base}${path}`, { headers: { cookie: this.cookie } });
-    return (await res.json()) as T;
-  }
-
   close() {
     this.ws?.close();
   }
@@ -124,7 +123,7 @@ describe('realtime gateway', () => {
   });
 
   it('refuses sockets from a foreign origin', async () => {
-    const alice = await new Client().guest();
+    const alice = await new Client().join();
     const ws = new WebSocket(`ws://${base}/ws`, { headers: { cookie: alice.cookie, origin: 'https://evil.example' } });
     const status = await new Promise<number>((resolve) => {
       ws.on('unexpected-response', (_req, res) => resolve(res.statusCode ?? 0));
@@ -134,7 +133,7 @@ describe('realtime gateway', () => {
   });
 
   it('rejects malformed messages without dropping the connection', async () => {
-    const c = await (await new Client().guest()).connect();
+    const c = await (await new Client().join()).connect();
     c.ws.send('{not json');
     expect((await c.next('error')).code).toBe('bad-request');
     c.ws.send(JSON.stringify({ type: 'player:blink-event', matchId: 'x', seq: -1 }));
@@ -145,8 +144,8 @@ describe('realtime gateway', () => {
   });
 
   it('plays a full private match with a verified, identical result for both players', async () => {
-    const alice = await (await new Client().guest()).connect();
-    const bob = await (await new Client().guest()).connect();
+    const alice = await (await new Client().join()).connect();
+    const bob = await (await new Client().join()).connect();
 
     alice.send({ type: 'room:create' });
     const created = await alice.state((r) => r.kind === 'private' && r.phase === 'waiting');
@@ -157,7 +156,7 @@ describe('realtime gateway', () => {
     await bob.state((r) => r.phase === 'lobby' && r.players.length === 2);
     await alice.next('room:event', (e) => e.event === 'opponent-joined');
 
-    const carol = await (await new Client().guest()).connect();
+    const carol = await (await new Client().join()).connect();
     carol.send({ type: 'room:join', code: created.code });
     expect((await carol.next('error')).code).toBe('room-full');
     carol.close();
@@ -188,23 +187,13 @@ describe('realtime gateway', () => {
       loserId: alice.userId,
       winnerId: bob.userId,
       kind: 'private',
-      persisted: true,
     });
+    expect(ra.result.players.find((p) => p.userId === alice.userId)).toMatchObject({ outcome: 'loss', username: 'Player' });
     expect(ra.result.durationMs).toBeGreaterThan(900);
     expect(ra.result.durationMs).toBeLessThan(2_500);
 
     // Stale report after the end is ignored.
     alice.send({ type: 'player:blink-event', matchId: start.matchId, seq: 2, kind: 'blink', confidence: 1 });
-
-    // Stats persisted.
-    const bobMe = await bob.api<MeResponse>('/api/me');
-    const aliceMe = await alice.api<MeResponse>('/api/me');
-    expect(bobMe.stats).toMatchObject({ wins: 1, losses: 0, matches: 1, currentStreak: 1 });
-    expect(aliceMe.stats).toMatchObject({ wins: 0, losses: 1, matches: 1, currentStreak: 0 });
-    expect(bobMe.recentMatches[0]).toMatchObject({ matchId: start.matchId, outcome: 'win' });
-
-    const board = await bob.api<LeaderboardResponse>('/api/leaderboard?board=wins');
-    expect(board.entries[0]).toMatchObject({ username: bobMe.user.username, value: 1, isSelf: true, position: 1 });
 
     // Rematch: both accept → back to the lobby in the same room.
     alice.send({ type: 'match:rematch', accept: true });
@@ -217,8 +206,8 @@ describe('realtime gateway', () => {
   }, 30_000);
 
   it('pairs two players through quick match and resumes the room after a reconnect', async () => {
-    const a = await (await new Client().guest()).connect();
-    const b = await (await new Client().guest()).connect();
+    const a = await (await new Client().join()).connect();
+    const b = await (await new Client().join()).connect();
     a.send({ type: 'matchmaking:join' });
     await a.next('matchmaking:searching');
     b.send({ type: 'matchmaking:join' });
@@ -227,7 +216,7 @@ describe('realtime gateway', () => {
     expect(fa.opponent.userId).toBe(b.userId);
 
     // A stranger cannot join a quick-match room by code.
-    const c = await (await new Client().guest()).connect();
+    const c = await (await new Client().join()).connect();
     c.send({ type: 'room:join', code: fa.roomCode });
     expect((await c.next('error')).code).toBe('room-not-found');
     c.close();
@@ -248,7 +237,7 @@ describe('realtime gateway', () => {
   }, 20_000);
 
   it('cancels and times out matchmaking cleanly', async () => {
-    const a = await (await new Client().guest()).connect();
+    const a = await (await new Client().join()).connect();
     a.send({ type: 'matchmaking:join' });
     await a.next('matchmaking:searching');
     a.send({ type: 'matchmaking:leave' });
@@ -258,58 +247,44 @@ describe('realtime gateway', () => {
 });
 
 describe('REST API', () => {
-  it('upgrades a guest to an account, keeping the same profile', async () => {
-    const c = await new Client().guest();
-    const res = await fetch(`http://${base}/api/auth/signup`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', cookie: c.cookie },
-      body: JSON.stringify({ username: 'IronGaze', email: 'Iron@Example.com', password: 'correct horse battery' }),
+  const put = (body: unknown, headers: Record<string, string> = {}) =>
+    fetch(`http://${base}/api/player`, {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json', ...headers },
+      body: JSON.stringify(body),
     });
+
+  it('creates a player from a name, and renames the same player on a later visit', async () => {
+    const res = await put({ name: '  Priya   S ' });
     expect(res.status).toBe(200);
-    const body = (await res.json()) as { user: { id: string; isGuest: boolean; email: string } };
-    expect(body.user).toMatchObject({ id: c.userId, isGuest: false, email: 'iron@example.com' });
+    const cookie = (res.headers.get('set-cookie') ?? '').split(';')[0]!;
+    const { user } = (await res.json()) as { user: { id: string; username: string } };
+    expect(user.username).toBe('Priya S');
 
-    const dup = await fetch(`http://${base}/api/auth/signup`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ username: 'Someone', email: 'iron@example.com', password: 'another password' }),
-    });
-    expect(dup.status).toBe(409);
+    const session = (await (await fetch(`http://${base}/api/session`, { headers: { cookie } })).json()) as SessionResponse;
+    expect(session.user).toMatchObject({ id: user.id, username: 'Priya S' });
 
-    const bad = await fetch(`http://${base}/api/auth/login`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ email: 'iron@example.com', password: 'wrong password!' }),
-    });
-    expect(bad.status).toBe(401);
-
-    const good = await fetch(`http://${base}/api/auth/login`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ email: 'iron@example.com', password: 'correct horse battery' }),
-    });
-    expect(good.status).toBe(200);
-    expect(((await good.json()) as { user: { id: string } }).user.id).toBe(c.userId);
+    const renamed = await put({ name: 'प्रिया' }, { cookie });
+    expect(renamed.headers.get('set-cookie')).toBeNull();
+    expect(((await renamed.json()) as { user: { id: string; username: string } }).user).toMatchObject({ id: user.id, username: 'प्रिया' });
   });
 
-  it('lets players hide from the leaderboard', async () => {
-    const p = await new Client().guest();
-    const res = await fetch(`http://${base}/api/me`, {
-      method: 'PATCH',
-      headers: { 'content-type': 'application/json', cookie: p.cookie },
-      body: JSON.stringify({ showOnLeaderboard: false }),
-    });
-    expect(res.status).toBe(200);
-    const me = await p.api<MeResponse>('/api/me');
-    expect(me.user.showOnLeaderboard).toBe(false);
+  it('reports no player for a new or forgotten browser', async () => {
+    const anon = (await (await fetch(`http://${base}/api/session`)).json()) as SessionResponse;
+    expect(anon.user).toBeNull();
+    const stale = (await (await fetch(`http://${base}/api/session`, { headers: { cookie: 'so_pid=forgotten' } })).json()) as SessionResponse;
+    expect(stale.user).toBeNull();
+  });
+
+  it('rejects names that are too short, too long or only symbols', async () => {
+    for (const name of ['A', ' ', 'x'.repeat(17), '--', '<b>hi</b>']) {
+      const res = await put({ name });
+      expect(res.status, name).toBe(400);
+    }
   });
 
   it('blocks cross-site writes', async () => {
-    const res = await fetch(`http://${base}/api/auth/guest`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', origin: 'https://evil.example' },
-      body: '{}',
-    });
+    const res = await put({ name: 'Mallory' }, { origin: 'https://evil.example' });
     expect(res.status).toBe(403);
   });
 });

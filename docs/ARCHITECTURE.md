@@ -6,12 +6,12 @@
  Browser A                                   Server (one Node process)                  Browser B
 ┌──────────────────────────┐          ┌────────────────────────────────────┐      ┌──────────────────────────┐
 │ Camera ─▶ Face Landmarker │          │ Fastify                            │      │                          │
-│   (MediaPipe, local)      │  REST    │  /api/*  auth, stats, leaderboard  │      │       (same as A)        │
+│   (MediaPipe, local)      │  REST    │  /api/*  name, session, config     │      │       (same as A)        │
 │      ▼                    │◀────────▶│  /ws     WebSocket gateway         │◀────▶│                          │
 │ BlinkDetector (state m/c) │  WS      │   ├─ Matchmaker (FIFO)             │  WS  │                          │
 │      ▼                    │  events  │   ├─ RoomManager → Room (authority)│      │                          │
 │ Match controller ─────────┼─────────▶│   └─ RTT probe (ws ping/pong)      │      │                          │
-│                           │          │ Drizzle ORM → Postgres / PGlite    │      │                          │
+│                           │          │ PlayerRegistry (memory, no DB)     │      │                          │
 │ PeerLink (WebRTC) ◀───────┼──────────┼─── signalling relay only ──────────┼─────▶│ PeerLink                 │
 │        ▲                  │          └────────────────────────────────────┘      │        ▲                 │
 │        └──────────── encrypted P2P video (optional, never via server) ───────────┼────────┘                 │
@@ -30,25 +30,28 @@
 | Realtime | WebSocket (`@fastify/websocket`), zod-validated messages | Simple, ordered, bidirectional; one connection per player |
 | Video | WebRTC, one-way offer/answer per session | P2P, end-to-end encrypted, zero server bandwidth; offers can never collide |
 | Server | Fastify 5 | Fast, typed, first-class WebSocket and static plugins |
-| Data | Drizzle ORM + Postgres (node-postgres) or PGlite | Typed schema and migrations; zero-setup local database |
+| Data | None. Players, rooms and results live in memory | A pick-up game with nothing worth keeping; no database to run or secure |
 | Tests | Vitest | Unit, simulation and full-stack tests in one runner |
 
 ## 2. Routes
 
 | Path | Shell | Gate | Screen |
 | --- | --- | --- | --- |
-| `/` | — | — | Landing: hero and how it works |
-| `/login`, `/signup` | App | — | Email auth; signup upgrades the current guest in place |
-| `/home` | App | user | Play button, play a friend, practice, wins / losses / best stare, recent matches |
-| `/play` | Focus | user | Quick Match: queue, search animation, camera check in parallel, timeout recovery |
-| `/friend` | Focus | user | Create a private room or join by code |
-| `/room/:code` | Focus | user | Lobby → countdown → live arena → result, rematch |
-| `/practice` | Focus | user | Solo stare against your own best time (local only) |
-| `/leaderboard` | App | — | Most wins and longest stare |
-| `/settings` | App | user | Name and avatar, video sharing, leaderboard visibility, sound, camera test, account |
-| `/privacy` | App | — | What is processed, transmitted and stored |
+| `/` | — | — | Landing: name box, Play now, Play a friend, Practice, how it works |
+| `/play` | Focus | name | Quick Match: queue, search animation, camera check in parallel, timeout recovery |
+| `/friend` | Focus | name | Create a private room or join by code |
+| `/room/:code` | Focus | name | Lobby → countdown → live arena → result, rematch |
+| `/practice` | Focus | — | Solo stare against your own best time (local only) |
+| `/settings` | App | — | Name and avatar, video sharing, sound, camera test |
+| `/privacy` | App | — | What is processed, transmitted and kept |
 
-“user” means a guest profile is created automatically on first visit; no sign-up wall.
+“name” means the screen asks for a name first (or reuses the one this browser used last). There are no accounts: an invite link opens the name box, then drops the player into the room.
+
+### Players (`server/players.ts`)
+
+- `PUT /api/player {name, avatar?}` creates a player the first time (setting a random 32-byte token in the `so_pid` cookie) and renames it after that. `GET /api/session` returns the current player or `null`.
+- Names are 2–16 letters, digits, spaces or `_ . ' -` in any script, normalized (NFC, collapsed spaces). They don’t need to be unique; players are told apart by a random id.
+- The registry is a `Map` in the server process. A player who isn’t connected, seated or queued is forgotten after 12 hours idle (swept every 10 minutes). A restart forgets everyone; the page then asks for the name again and fills in the last one.
 
 ## 3. Realtime protocol (`shared/protocol.ts`, version 1)
 
@@ -100,7 +103,7 @@ waiting ──(2nd player)──▶ lobby ──(both ready)──▶ countdown 
 | Time limit | 3 min; both players “win” the stare and the match is a draw (`time-limit`) |
 | Stale or duplicate events | Rejected: wrong match id, wrong phase, before start, `seq` not increasing, or already reported |
 
-Results are persisted in one transaction (with row locks on both players’ stats). If the database write fails, players still get the verdict, marked “not saved”.
+Results (`server/realtime/results.ts`) are built from the room’s own record of the match and sent to both players. Nothing is written anywhere.
 
 ## 5. Blink detection (`web/src/features/detection/`)
 
@@ -136,30 +139,16 @@ searching ─▶ calibrating ─▶ ready ──arm()──▶ armed ◀──fl
 - head turns and tracking loss
 - a 60 s noise run with no false positives
 
-## 6. Data model (`server/db/schema.ts`)
+## 6. Security
 
-| Table | Holds |
-| --- | --- |
-| `users` | Guests and accounts in one table, plus avatar (hue and style) and the leaderboard opt-out. A guest becomes an account in place, so their stats carry over |
-| `sessions` | sha256 of the session token, plus expiry |
-| `player_stats` | Wins, losses, draws, streaks, best stare and total stare |
-| `rooms` | Code, kind, creator, created and closed timestamps |
-| `matches` | Kind, end reason, winner, duration and timestamps |
-| `match_participants` | Per-player outcome, blink time, stare length and blink confidence |
-
-The two leaderboards (most wins, longest stare) are computed with SQL window functions (`RANK()`). Players who hide themselves are left out.
-
-## 7. Security
-
-- **Sessions:** a random 32-byte token in an `HttpOnly; SameSite=Lax` cookie (`Secure` in production). Only its hash is stored, and sessions renew on use.
-- **Passwords:** scrypt (N = 2^15) with a per-user salt. Login uses constant-time comparison and a dummy hash for unknown emails.
+- **Player cookie:** a random 32-byte token in an `HttpOnly; SameSite=Lax` cookie (`Secure` in production), valid for 7 days but useless once the server forgets the player. There are no passwords or emails.
 - **CSRF:** Origin and `Sec-Fetch-Site` checks on state-changing requests and on the WebSocket upgrade.
-- **Rate limits:** per IP on guest creation, signup and login, and a token bucket per WebSocket connection.
+- **Rate limits:** per IP on new players (100 per 10 minutes), and a token bucket per WebSocket connection.
 - **Headers:** security headers on all responses and a strict CSP in production.
 - **Secrets:** the repository contains no secrets; deployment settings come from environment variables.
 - **Limits of anti-cheat:** the server validates membership, phase, ordering and duplicates, and measures latency itself. It can’t verify a camera, so the product states that this is a casual game.
 
-## 8. Failure handling
+## 7. Failure handling
 
 | Situation | Behaviour |
 | --- | --- |
@@ -173,16 +162,16 @@ The two leaderboards (most wins, longest stare) are computed with SQL window fun
 | Matchmaking timeout (60 s) | Keep searching or invite a friend |
 | Opponent leaves, room full, room closed, bad code | A dedicated screen with next actions |
 | Duplicate or late events | Ignored by `seq` and phase checks |
-| Database write fails | The verdict is still shown, flagged “result not saved” |
+| Server restarted or player forgotten | The socket is refused; the page asks for the name again (prefilled) and carries on |
 | Vision model missing | An operator-facing message (`pnpm setup`) instead of a hang |
 
-## 9. Milestones
+## 8. Milestones
 
 1. ✅ Audit, architecture, design system
-2. ✅ Server: auth, data model and migrations, REST API
+2. ✅ Server: in-memory players, REST API
 3. ✅ Realtime: gateway, matchmaker, authoritative rooms, results
 4. ✅ Detection: metrics, calibrated detector state machine, engine, simulation tests
-5. ✅ Frontend: landing, home, matchmaking, arena, results, leaderboard, settings, practice, privacy
+5. ✅ Frontend: landing with name entry, matchmaking, arena, results, settings, practice, privacy
 6. ✅ Integration: two-browser QA in Chrome with fake media
 7. Next:
    - multi-instance scaling (a shared room store)

@@ -150,7 +150,7 @@ export default function Room({ code: rawCode }: { code: string }) {
     return (
       <Message title="That room code isn’t valid" body="Room codes are 6 letters and numbers, like K7Q2XM.">
         <Button onClick={() => leave('/friend')}>Enter a code</Button>
-        <Button variant="secondary" onClick={() => leave('/home')}>
+        <Button variant="secondary" onClick={() => leave('/')}>
           Home
         </Button>
       </Message>
@@ -190,7 +190,7 @@ export default function Room({ code: rawCode }: { code: string }) {
     return (
       <Message title={c.title} body={c.body}>
         <Button onClick={() => leave('/play', true)}>Find a new opponent</Button>
-        <Button variant="secondary" onClick={() => leave('/home')}>
+        <Button variant="secondary" onClick={() => leave('/')}>
           Home
         </Button>
       </Message>
@@ -202,7 +202,7 @@ export default function Room({ code: rawCode }: { code: string }) {
         {slowJoin && (
           <>
             <Button onClick={() => window.location.reload()}>Retry</Button>
-            <Button variant="secondary" onClick={() => leave('/home')}>
+            <Button variant="secondary" onClick={() => leave('/')}>
               Home
             </Button>
           </>
@@ -219,7 +219,7 @@ export default function Room({ code: rawCode }: { code: string }) {
       {/* Header */}
       <header className="flex h-16 items-center justify-between gap-3">
         <button
-          onClick={() => (inMatch ? setConfirmLeave(true) : leave('/home'))}
+          onClick={() => (inMatch ? setConfirmLeave(true) : leave('/'))}
           className="inline-flex items-center gap-2 rounded-lg px-2 py-2 text-sm font-medium text-fog-400 hover:text-fog-50"
         >
           <IconArrowLeft size={18} /> {inMatch ? 'Forfeit' : 'Leave'}
@@ -279,7 +279,7 @@ export default function Room({ code: rawCode }: { code: string }) {
                 room={room}
                 onRematch={() => game.send({ type: 'match:rematch', accept: true })}
                 onPlayAgain={playAgain}
-                onExit={() => leave('/home')}
+                onExit={() => leave('/')}
               />
             ) : (
               <div className="flex flex-col items-center gap-3">
@@ -307,7 +307,7 @@ export default function Room({ code: rawCode }: { code: string }) {
             variant="danger"
             onClick={() => {
               setConfirmLeave(false);
-              leave('/home');
+              leave('/');
             }}
           >
             Forfeit

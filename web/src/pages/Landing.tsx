@@ -1,33 +1,97 @@
 import { motion } from 'motion/react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router';
+import { PLAYER_NAME_MAX } from '#shared/game.ts';
+import { Avatar } from '../components/brand/Avatar.tsx';
 import { EyesHero } from '../components/brand/EyesHero.tsx';
 import { Logo } from '../components/brand/Logo.tsx';
-import { Button, ButtonLink } from '../components/ui/Button.tsx';
-import { IconBolt, IconCamera, IconTarget, IconUsers } from '../components/ui/icons.tsx';
-import { useToast } from '../components/ui/Toast.tsx';
-import { useSession } from '../features/auth/session.tsx';
+import { Button } from '../components/ui/Button.tsx';
+import { IconBolt, IconCamera, IconSettings, IconTarget, IconUsers } from '../components/ui/icons.tsx';
+import { checkName, useSession } from '../features/auth/session.tsx';
 import { camera } from '../features/camera/camera.ts';
+import { ApiError } from '../lib/api.ts';
+import { prefs } from '../lib/prefs.ts';
 import { unlockAudio } from '../lib/sound.ts';
 
-function usePlayNow() {
-  const { ensureUser } = useSession();
+type Destination = '/play' | '/friend';
+
+/** The name box on the first screen, and the two ways in. */
+function StartForm() {
+  const { user, setPlayer } = useSession();
   const navigate = useNavigate();
-  const toast = useToast();
-  const [busy, setBusy] = useState(false);
-  const go = async (to = '/play') => {
+  const [name, setName] = useState(() => prefs.get().playerName);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState<Destination | null>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  // The session can arrive after first paint; fill in its name if nothing was typed.
+  useEffect(() => {
+    if (user) setName((n) => n || user.username);
+  }, [user]);
+
+  const start = async (to: Destination) => {
     unlockAudio();
-    setBusy(true);
+    const checked = checkName(name);
+    if (checked.error) {
+      setError(checked.error);
+      inputRef.current?.focus();
+      return;
+    }
+    setBusy(to);
+    setError(null);
     try {
-      await ensureUser();
+      if (user?.username !== checked.name) await setPlayer(checked.name);
       navigate(to);
-    } catch (err) {
-      toast({ title: 'Couldn’t start a session', description: err instanceof Error ? err.message : undefined, tone: 'error' });
-    } finally {
-      setBusy(false);
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : 'Couldn’t start. Try again.');
+      setBusy(null);
     }
   };
-  return { go, busy };
+
+  return (
+    <form
+      className="w-full max-w-md"
+      onSubmit={(e) => {
+        e.preventDefault();
+        void start('/play');
+      }}
+    >
+      <label htmlFor="player-name" className="sr-only">
+        Your name
+      </label>
+      <input
+        ref={inputRef}
+        id="player-name"
+        value={name}
+        onChange={(e) => {
+          setName(e.target.value);
+          setError(null);
+        }}
+        maxLength={PLAYER_NAME_MAX}
+        autoComplete="nickname"
+        enterKeyHint="go"
+        placeholder="Your name"
+        aria-invalid={!!error || undefined}
+        aria-describedby={error ? 'player-name-error' : undefined}
+        className={`h-14 w-full rounded-2xl bg-ink-900/80 px-5 text-center text-lg font-medium text-fog-50 ring-1 backdrop-blur transition placeholder:text-fog-500 focus:outline-none focus:ring-2 ${
+          error ? 'ring-blood-500/70 focus:ring-blood-500' : 'ring-white/10 focus:ring-blood-500/70'
+        }`}
+      />
+      {error && (
+        <p id="player-name-error" role="alert" className="mt-2 text-center text-sm text-blood-300">
+          {error}
+        </p>
+      )}
+      <div className="mt-3 grid gap-3 sm:grid-cols-2">
+        <Button type="submit" size="lg" loading={busy === '/play'} disabled={busy !== null} icon={<IconBolt size={20} />}>
+          Play now
+        </Button>
+        <Button size="lg" variant="outline" loading={busy === '/friend'} disabled={busy !== null} onClick={() => void start('/friend')}>
+          Play a friend
+        </Button>
+      </div>
+    </form>
+  );
 }
 
 const reveal = {
@@ -39,7 +103,6 @@ const reveal = {
 
 export function Landing() {
   const { user } = useSession();
-  const { go, busy } = usePlayNow();
   const location = useLocation();
 
   // The camera is only ever on inside game screens.
@@ -55,18 +118,16 @@ export function Landing() {
       <header className="absolute inset-x-0 top-0 z-20">
         <div className="mx-auto flex h-16 max-w-6xl items-center justify-between px-4 sm:px-6">
           <Logo to="/" />
-          <nav className="flex items-center gap-2" aria-label="Main">
-            <Link to="/leaderboard" className="hidden rounded-lg px-3 py-2 text-sm font-medium text-fog-400 hover:text-fog-50 sm:block">
-              Leaderboard
-            </Link>
+          <nav className="flex items-center" aria-label="Main">
             {user ? (
-              <ButtonLink to="/home" variant="secondary" size="sm">
-                Dashboard
-              </ButtonLink>
+              <Link to="/settings" className="flex items-center gap-2 rounded-full py-1 pl-1 pr-3 transition hover:bg-white/[0.05]" aria-label={`Settings for ${user.username}`}>
+                <Avatar avatar={user.avatar} size={30} />
+                <span className="hidden max-w-[9rem] truncate text-sm font-medium sm:block">{user.username}</span>
+              </Link>
             ) : (
-              <ButtonLink to="/login" variant="secondary" size="sm">
-                Sign in
-              </ButtonLink>
+              <Link to="/settings" className="grid size-10 place-items-center rounded-full text-fog-400 transition hover:bg-white/[0.05] hover:text-fog-50" aria-label="Settings">
+                <IconSettings size={20} />
+              </Link>
             )}
           </nav>
         </div>
@@ -110,19 +171,19 @@ export function Landing() {
             initial={{ opacity: 0, y: 12 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ delay: 0.65 }}
-            className="mt-8 flex w-full max-w-md flex-col gap-3 sm:w-auto sm:max-w-none sm:flex-row"
+            className="mt-8 flex w-full justify-center"
           >
-            <Button size="xl" onClick={() => void go('/play')} loading={busy} icon={<IconBolt size={22} />}>
-              Play now
-            </Button>
-            <Button size="xl" variant="outline" onClick={() => void go('/friend')}>
-              Play a friend
-            </Button>
+            <StartForm />
           </motion.div>
-          <p className="mt-5 text-center text-sm text-fog-500">Free · No download · Blink detection runs on your device</p>
-          <a href="#how" className="mt-6 text-sm text-fog-400 underline-offset-4 hover:text-fog-50 hover:underline">
-            How it works
-          </a>
+          <p className="mt-5 text-center text-sm text-fog-500">Free · No sign-up · Blink detection runs on your device</p>
+          <div className="mt-6 flex gap-6 text-sm text-fog-400">
+            <Link to="/practice" className="underline-offset-4 hover:text-fog-50 hover:underline">
+              Practice solo
+            </Link>
+            <a href="#how" className="underline-offset-4 hover:text-fog-50 hover:underline">
+              How it works
+            </a>
+          </div>
         </section>
 
         {/* ─── How it works ─── */}
@@ -134,14 +195,14 @@ export function Landing() {
             <ol className="mt-12 grid gap-4 md:grid-cols-3">
               {[
                 {
+                  icon: IconUsers,
+                  title: 'Pick a name',
+                  body: 'No sign-up. Get matched with a stranger, or share a room code with a friend.',
+                },
+                {
                   icon: IconCamera,
                   title: 'Turn on your camera',
                   body: 'Your eyes are tracked right in your browser. Nothing is recorded.',
-                },
-                {
-                  icon: IconUsers,
-                  title: 'Face your opponent',
-                  body: 'Get matched with a stranger, or send a friend a link.',
                 },
                 {
                   icon: IconTarget,
@@ -171,8 +232,8 @@ export function Landing() {
             <Link to="/privacy" className="hover:text-fog-50">
               Privacy &amp; camera
             </Link>
-            <Link to="/leaderboard" className="hover:text-fog-50">
-              Leaderboard
+            <Link to="/settings" className="hover:text-fog-50">
+              Settings
             </Link>
           </nav>
         </div>

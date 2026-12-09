@@ -2,27 +2,20 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GAME, type RoomKind } from '#shared/game.ts';
 import type { ServerMessage } from '#shared/protocol.ts';
 import { Room, type PlayerProfile } from '../server/realtime/room.ts';
-import { computeMatchResult, type MatchEndInput } from '../server/services/results.ts';
 
 const profile = (id: string): PlayerProfile => ({
   userId: id,
   username: id.toUpperCase(),
   avatar: { hue: 0, style: 0 },
-  isGuest: true,
 });
 
 function harness(kind: RoomKind = 'private') {
   const sent: { to: string; msg: ServerMessage }[] = [];
   const rtt = new Map<string, number>();
-  const finished: MatchEndInput[] = [];
   const state = { closed: false };
   const room = new Room('ABC234', kind, 'a', {
     send: (to, msg) => sent.push({ to, msg }),
     rttOf: (u) => rtt.get(u) ?? 0,
-    finishMatch: async (input) => {
-      finished.push(input);
-      return computeMatchResult(input, new Map(), true).result;
-    },
     onSeatRemoved: () => {},
     onClosed: () => {
       state.closed = true;
@@ -56,7 +49,7 @@ function harness(kind: RoomKind = 'private') {
     }
   };
 
-  return { room, sent, rtt, finished, state, of, seatBoth, goLive, heartbeat, stare };
+  return { room, sent, rtt, state, of, seatBoth, goLive, heartbeat, stare };
 }
 
 beforeEach(() => {

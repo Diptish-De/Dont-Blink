@@ -48,22 +48,25 @@ export default function Privacy() {
           </ul>
         </Block>
 
-        <Block title="What we store">
+        <Block title="No accounts, nothing saved">
           <ul className="space-y-1.5">
-            <li>Your name, generated avatar (no photos), leaderboard choice and when you were last online.</li>
-            <li>If you create an account: your email and a salted scrypt hash of your password.</li>
-            <li>A hashed session token, in a secure HTTP-only cookie. No tracking or advertising cookies.</li>
-            <li>Matches: who played, the result, how long it lasted, how it ended and when each player blinked.</li>
-            <li>Your totals: wins, losses, draws, streaks and best stare.</li>
-            <li>Server logs (including IP addresses) for operations and abuse prevention. They aren’t kept in the game database.</li>
-            <li>On your device only: sound and camera settings and your practice best.</li>
+            <li>There is no sign-up and no database. You just type a name.</li>
+            <li>
+              While you play, the server keeps your <strong>name and generated avatar</strong> (no photos) in memory, plus the room you are in. Match results are shown to the two players and then dropped.
+            </li>
+            <li>
+              A random ID in an HTTP-only cookie tells the server which player you are, so a page refresh doesn’t kick you out of a match. No tracking or advertising cookies.
+            </li>
+            <li>The server forgets you after 12 hours of not using the site, and everything is wiped whenever the server restarts.</li>
+            <li>Server logs (which can include IP addresses) are kept by the hosting provider for operations and abuse prevention.</li>
+            <li>On your device only: your last name, sound and camera settings, and your practice best.</li>
           </ul>
         </Block>
 
         <Block title="Your controls">
           <ul className="space-y-1.5">
-            <li>Hide yourself from the leaderboard, or turn off opponent video, in Settings.</li>
-            <li>Delete your account in Settings to permanently remove your profile, stats and match history.</li>
+            <li>Turn off opponent video, or change your name, in Settings.</li>
+            <li>Clear this site’s cookies and storage in your browser to forget everything on your side straight away.</li>
           </ul>
         </Block>
 

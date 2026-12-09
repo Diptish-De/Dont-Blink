@@ -8,10 +8,6 @@ export interface Config {
   isProd: boolean;
   /** Public origin of the web app (used for Origin checks). */
   appOrigin: string;
-  /** Postgres connection string; null → embedded PGlite. */
-  databaseUrl: string | null;
-  /** PGlite data directory; null → in-memory (tests). */
-  pgliteDir: string | null;
   iceServers: ClientConfig['iceServers'];
   /** Directory containing the built web app, served in production. */
   webDist: string;
@@ -37,9 +33,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, overrides: Part
     port: Number(env.PORT ?? 8787),
     host: env.HOST ?? (isProd ? '0.0.0.0' : '127.0.0.1'),
     isProd,
-    appOrigin: (env.APP_ORIGIN ?? (isProd ? `http://localhost:${env.PORT ?? 8787}` : 'http://localhost:5173')).replace(/\/$/, ''),
-    databaseUrl: env.DATABASE_URL || null,
-    pgliteDir: join(root, '.data', 'pglite'),
+    // Render provides the service's public URL as RENDER_EXTERNAL_URL.
+    appOrigin: (env.APP_ORIGIN || env.RENDER_EXTERNAL_URL || (isProd ? `http://localhost:${env.PORT ?? 8787}` : 'http://localhost:5173')).replace(/\/$/, ''),
     iceServers: parseIceServers(env.ICE_SERVERS),
     webDist: join(root, 'dist', 'web'),
     ...overrides,

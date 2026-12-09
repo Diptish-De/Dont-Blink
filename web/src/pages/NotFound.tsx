@@ -14,8 +14,8 @@ export function NotFound() {
       <p className="mt-3 text-fog-400">This page doesn’t exist — or it blinked and vanished.</p>
       <div className="mt-8 flex gap-3">
         <ButtonLink to="/">Go home</ButtonLink>
-        <ButtonLink to="/leaderboard" variant="secondary">
-          Leaderboard
+        <ButtonLink to="/practice" variant="secondary">
+          Practice
         </ButtonLink>
       </div>
     </Page>
